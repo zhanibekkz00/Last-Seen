@@ -1,0 +1,294 @@
+:root {
+    --bg-dark: #0a0b1e;
+    --player1-accent: #00f2fe;
+    --player1-grade: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+    --player2-accent: #f093fb;
+    --player2-grade: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+    --success-color: #00ff88;
+    --failure-color: #ff4d4d;
+    --glass-bg: rgba(255, 255, 255, 0.05);
+    --glass-border: rgba(255, 255, 255, 0.1);
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: 'Outfit', sans-serif;
+    background-color: var(--bg-dark);
+    color: white;
+    overflow: hidden;
+    height: 100vh;
+}
+
+.app-container {
+    display: flex;
+    height: 100vh;
+    width: 100vw;
+}
+
+.player-zone {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+    padding: 2rem;
+    transition: background 0.5s ease;
+}
+
+#player1-zone {
+    border-right: 1px solid var(--glass-border);
+    background: radial-gradient(circle at 0% 0%, rgba(79, 172, 254, 0.1) 0%, transparent 50%);
+}
+
+#player2-zone {
+    background: radial-gradient(circle at 100% 100%, rgba(240, 147, 251, 0.1) 0%, transparent 50%);
+}
+
+.player-content {
+    text-align: center;
+    width: 100%;
+    max-width: 400px;
+}
+
+.player-name {
+    font-size: 2.5rem;
+    font-weight: 800;
+    margin-bottom: 2rem;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    cursor: pointer;
+}
+
+#player1-zone .player-name {
+    background: var(--player1-grade);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
+#player2-zone .player-name {
+    background: var(--player2-grade);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
+.status-card {
+    height: 300px;
+    background: var(--glass-bg);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--glass-border);
+    border-radius: 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    margin-bottom: 2rem;
+    position: relative;
+    transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.status-card:hover {
+    transform: scale(1.02);
+}
+
+.status-placeholder {
+    font-size: 1.2rem;
+    opacity: 0.5;
+    font-weight: 300;
+}
+
+.controls {
+    display: flex;
+    gap: 1.5rem;
+    justify-content: center;
+}
+
+.btn {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    border: none;
+    cursor: pointer;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    transition: all 0.3s ease;
+    background: var(--glass-bg);
+    color: white;
+}
+
+.btn svg {
+    width: 28px;
+    height: 28px;
+}
+
+.btn-green:hover {
+    background: var(--success-color);
+    box-shadow: 0 0 20px rgba(0, 255, 136, 0.4);
+    transform: translateY(-5px);
+}
+
+.btn-red:hover {
+    background: var(--failure-color);
+    box-shadow: 0 0 20px rgba(255, 77, 77, 0.4);
+    transform: translateY(-5px);
+}
+
+/* Progress Tracker */
+.progress-tracker {
+    position: absolute;
+    bottom: 2rem;
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    width: 100%;
+}
+
+.dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.1);
+    transition: all 0.3s ease;
+}
+
+.dot.green { background-color: var(--success-color); box-shadow: 0 0 8px var(--success-color); }
+.dot.red { background-color: var(--failure-color); box-shadow: 0 0 8px var(--failure-color); }
+
+/* Modals */
+.modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.8);
+    display: none;
+    justify-content: center;
+    align-items: center;
+    z-index: 100;
+}
+
+.modal-content {
+    background: rgba(20, 21, 40, 0.95);
+    border: 1px solid var(--glass-border);
+    padding: 2.5rem;
+    border-radius: 32px;
+    width: 90%;
+    max-width: 450px;
+    text-align: center;
+}
+
+.glass {
+    backdrop-filter: blur(20px);
+}
+
+.modern-input {
+    width: 100%;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--glass-border);
+    border-radius: 12px;
+    padding: 1rem;
+    color: white;
+    font-family: inherit;
+    font-size: 1.1rem;
+    margin: 1.5rem 0;
+}
+
+.modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 1rem;
+}
+
+.btn-primary {
+    background: var(--player1-grade);
+    border: none;
+    padding: 0.8rem 1.5rem;
+    border-radius: 12px;
+    color: white;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-text {
+    background: transparent;
+    border: none;
+    color: white;
+    opacity: 0.6;
+    cursor: pointer;
+}
+
+/* Status Content */
+.status-display {
+    animation: fadeIn 0.5s ease;
+}
+
+.status-icon {
+    font-size: 4rem;
+    margin-bottom: 1rem;
+}
+
+.status-time {
+    font-size: 2.5rem;
+    font-weight: 800;
+}
+
+.excuse-text {
+    margin-top: 1rem;
+    font-style: italic;
+    opacity: 0.8;
+    max-width: 250px;
+    word-wrap: break-word;
+}
+
+/* Celebration */
+.celebration-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 1000;
+    display: none;
+    background: radial-gradient(circle, rgba(10, 11, 30, 0.8) 0%, rgba(10, 11, 30, 1) 100%);
+}
+
+.winner-announcement {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    z-index: 1001;
+}
+
+#winner-text {
+    font-size: 4rem;
+    font-weight: 800;
+    margin-bottom: 2rem;
+    text-shadow: 0 0 30px rgba(0, 242, 254, 0.5);
+}
+
+canvas#fireworks-canvas {
+    width: 100%;
+    height: 100%;
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .app-container { flex-direction: column; }
+    #player1-zone { border-right: none; border-bottom: 1px solid var(--glass-border); }
+    .status-card { height: 200px; }
+    .player-name { font-size: 1.8rem; }
+}

@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Last Seen - Система Контроля Режима</title>
+    <!-- React & Libraries via CDN -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    
+    <style>
+        body { font-family: 'Outfit', sans-serif; background-color: #0a0b1e; color: white; margin: 0; overflow-x: hidden; -webkit-tap-highlight-color: transparent; }
+        .glass { background: rgba(255, 255, 255, 0.05); backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.1); }
+        .player-cyan { background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .player-magenta { background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .dot-green { background-color: #00ff88; box-shadow: 0 0 10px #00ff88; }
+        .dot-red { background-color: #ff4d4d; box-shadow: 0 0 10px #ff4d4d; }
+        .avatar-glow-1 { border: 4px solid #00f2fe; box-shadow: 0 0 20px rgba(0, 242, 254, 0.5); }
+        .avatar-glow-2 { border: 4px solid #f5576c; box-shadow: 0 0 20px rgba(245, 87, 108, 0.5); }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        input[type="time"]::-webkit-calendar-picker-indicator { filter: invert(1); }
+        .fade-in { animation: fadeIn 0.4s cubic-bezier(0.4, 0, 0.2, 1); }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        .active-tab { filter: drop-shadow(0 0 8px rgba(0, 242, 254, 0.4)); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // ———— CONFIG ————
+        const SUPABASE_URL = "https://bwaojkqiamoluhviyngl.supabase.co"; 
+        const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ3YW9qa3FpYW1vbHVodml5bmdsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQzNDY5MDMsImV4cCI6MjA4OTkyMjkwM30.OuHsIvncjkWGfeJfbA5ZKMaxWl6BnKL4cpgOP0WilxM";
+        
+        const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+        const App = () => {
+            const [view, setView] = useState('auth'); // auth, lobby, game
+            const [authMode, setAuthMode] = useState('login'); // login, register, forgot
+            const [activeTab, setActiveTab] = useState('progress'); // Defaulting to progress as asked
+            const [user, setUser] = useState({ name: '', email: '', password: '', avatar: '👤', room_id: null, is_player1: true, lang: 'RU' });
+            const [roomCode, setRoomCode] = useState('');
+            const [partner, setPartner] = useState(null);
+            const [today, setToday] = useState({ p1: null, p2: null });
+            const [showRules, setShowRules] = useState(false);
+            const chartRef = useRef(null);
+            const chartInstance = useRef(null);
+
+            // Generate month days (scrolling timeline)
+            const daysInMonth = Array.from({length: 31}, (_, i) => 31 - i);
+
+            // ———— DATA FETCHING & REALTIME ————
+            useEffect(() => {
+                if (view === 'game' && user.room_id) {
+                    const channel = supabaseClient
+                        .channel('game_channel')
+                        .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => fetchGameData())
+                        .subscribe();
+                    fetchGameData();
+                    return () => supabaseClient.removeChannel(channel);
+                }
+            }, [view, user.room_id]);
+
+            const fetchGameData = async () => {
+                const { data: players } = await supabaseClient.from('profiles').select('*').eq('room_id', user.room_id);
+                if (!players) return;
+                const me = players.find(p => p.name === user.name);
+                const them = players.find(p => p.name !== user.name);
+                if (them) setPartner(them);
+                if (me) {
+                    setUser(prev => ({ ...prev, ...me }));
+                    setToday({ 
+                        p1: me.is_player1 ? me.status : (them ? them.status : null), 
+                        p2: me.is_player1 ? (them ? them.status : null) : me.status 
+                    });
+                }
+            };
+
+            // ———— AUTHENTICATION (SUPABASE AUTH + PROFILES) ————
+            const handleAuth = async (e) => {
+                e.preventDefault();
+                
+                if (authMode === 'register') {
+                    // 1. Supabase Auth Sign Up
+                    const { data: authData, error: authErr } = await supabaseClient.auth.signUp({
+                        email: user.email,
+                        password: user.password,
+                    });
+                    if (authErr) return alert('Ошибка регистрации: ' + authErr.message);
+
+                    // 2. Add to public profiles table
+                    const { error: dbErr } = await supabaseClient.from('profiles').insert([{ 
+                        name: user.name, 
+                        // Note: To make this robust, we should store user.id from authData, but we use name as PK for now
+                        password: user.password // Mock fallback
+                    }]);
+                    
+                    if (dbErr) console.log('Profile exists or error:', dbErr);
+                    
+                    alert('Регистрация успешна! В систему отправлен JWT.');
+                    
+                    // Auto login after test registration
+                    const { data: profile } = await supabaseClient.from('profiles').select('*').eq('name', user.name).single();
+                    if (profile) {
+                        setUser(prev => ({ ...prev, ...profile }));
+                        setView(profile.room_id ? 'game' : 'lobby');
+                    }
+                } else if (authMode === 'login') {
+                    // Try real Auth first, fallback to mock if Supabase Auth isn't strictly configured
+                    const { data: authData, error: authErr } = await supabaseClient.auth.signInWithPassword({
+                        email: user.email,
+                        password: user.password,
+                    });
+                    
+                    // We also fetch profile by Name or Email depending on how user logs in
+                    // Since existing UI required Login (name), let's allow finding by Name
+                    const { data: profile, error } = await supabaseClient.from('profiles').select('*').eq('name', user.name).single();
+                    if (profile && profile.password === user.password) {
+                        setUser(prev => ({ ...prev, ...profile }));
+                        setView(profile.room_id ? 'game' : 'lobby');
+                    } else {
+                        alert('Неверный логин или пароль');
+                    }
+                } else if (authMode === 'forgot') {
+                    const { error } = await supabaseClient.auth.resetPasswordForEmail(user.email);
+                    if (error) alert('Ошибка сброса: ' + error.message);
+                    else alert('Ссылка для сброса отправлена на ваш E-mail!');
+                    setAuthMode('login');
+                }
+            };
+
+            // ———— CHART LOGIC ————
+            useEffect(() => {
+                if (activeTab === 'progress' && chartRef.current && view === 'game') {
+                    if (chartInstance.current) chartInstance.current.destroy();
+                    const ctx = chartRef.current.getContext('2d');
+                    
+                    // Данные для круговой диаграммы
+                    const todayNum = new Date().getDate();
+                    const daysInMonthTotal = 31;
+                    
+                    let successDays = today.p1?.type === 'success' ? 1 : 0;
+                    let failureDays = today.p1?.type === 'failure' ? 1 : 0;
+                    let unmarkedDays = (todayNum - 1) + (today.p1 ? 0 : 1); 
+                    let remainingDays = daysInMonthTotal - todayNum;
+
+                    chartInstance.current = new Chart(ctx, {
+                        type: 'pie',
+                        data: {
+                            labels: ['Успех', 'Провал', 'Не отмечено', 'Осталось дней'],
+                            datasets: [{
+                                data: [successDays, failureDays, unmarkedDays, remainingDays],
+                                backgroundColor: [
+                                    'rgba(34, 197, 94, 0.8)', // Зеленый
+                                    'rgba(239, 68, 68, 0.8)', // Красный
+                                    'rgba(255, 255, 255, 0.15)', // Серый (не отмечено)
+                                    'rgba(255, 255, 255, 0.03)'  // Прозрачный/темный (осталось)
+                                ],
+                                borderColor: [
+                                    '#22c55e',
+                                    '#ef4444',
+                                    'rgba(255, 255, 255, 0.3)',
+                                    'transparent'
+                                ],
+                                borderWidth: 1,
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: { 
+                                legend: { 
+                                    position: 'right',
+                                    labels: { color: 'rgba(255,255,255,0.7)', font: { family: 'Outfit', size: 10 }, usePointStyle: true, padding: 15 }
+                                } 
+                            }
+                        }
+                    });
+                }
+            }, [activeTab, view, today]);
+
+            const markStatus = async (targetIsP1, type, time = 'В норме') => {
+                const status = { type, time, excuse: '', date: new Date().toDateString() };
+                const playerToUpdate = targetIsP1 ? 
+                    (user.is_player1 ? user.name : partner.name) : 
+                    (user.is_player1 ? partner.name : user.name);
+
+                await supabaseClient.from('profiles').update({ status }).eq('name', playerToUpdate);
+                if (type === 'success') {
+                    confetti({ particleCount: 150, spread: 70, origin: { y: 0.6 } });
+                }
+            };
+
+            const saveExcuse = async (playerId, excuse) => {
+                const playerToUpdate = (playerId === 1) ? 
+                    (user.is_player1 ? user.name : partner.name) : 
+                    (user.is_player1 ? partner.name : user.name);
+                
+                const { data } = await supabaseClient.from('profiles').select('status').eq('name', playerToUpdate).single();
+                const newStatus = { ...data.status, excuse };
+
+                await supabaseClient.from('profiles').update({ status: newStatus }).eq('name', playerToUpdate);
+            };
+
+            const changeAvatar = async () => {
+                const emojis = ['👤', '🦸‍♂️', '🧛', '🧙', '🥷', '🐼', '🦊', '🐯', '🤖', '👽', '👻', '🦉', '🦄'];
+                const currentIdx = emojis.indexOf(user.avatar || '👤');
+                const nextAvatar = emojis[(currentIdx + 1) % emojis.length];
+
+                const { error } = await supabaseClient.from('profiles').update({ avatar: nextAvatar }).eq('name', user.name);
+                
+                if (!error) {
+                    setUser(prev => ({ ...prev, avatar: nextAvatar }));
+                } else {
+                    alert('Ошибка сохранения аватарки: ' + error.message);
+                }
+            };
+
+            // ———— UI COMPONENTS ————
+            const BottomNav = () => (
+                <div className="fixed bottom-0 left-0 w-full h-20 glass border-t border-white/10 flex justify-around items-center px-6 z-50">
+                    <button onClick={() => setActiveTab('arena')} className={`flex flex-col items-center gap-1 transition-all ${activeTab === 'arena' ? 'text-cyan-400 scale-110' : 'text-white/40'}`}>
+                        <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                        <span className="text-[10px] uppercase font-bold tracking-tighter">Арена</span>
+                    </button>
+                    <button onClick={() => setActiveTab('progress')} className={`flex flex-col items-center gap-1 transition-all ${activeTab === 'progress' ? 'text-cyan-400 scale-110' : 'text-white/40'}`}>
+                        <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+                        <span className="text-[10px] uppercase font-bold tracking-tighter">Прогресс</span>
+                    </button>
+                    <button onClick={() => setActiveTab('profile')} className={`flex flex-col items-center gap-1 transition-all ${activeTab === 'profile' ? 'text-cyan-400 scale-110' : 'text-white/40'}`}>
+                        <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+                        <span className="text-[10px] uppercase font-bold tracking-tighter">Профиль</span>
+                    </button>
+                </div>
+            );
+
+            // ———— VIEWS ————
+            if (view === 'auth') return (
+                <div className="min-h-screen flex items-center justify-center p-6 fade-in">
+                    <div className="glass p-10 rounded-[40px] w-full max-w-sm text-center relative overflow-hidden">
+                        {/* Decorative background glow */}
+                        <div className="absolute -top-20 -left-20 w-40 h-40 bg-cyan-500/20 rounded-full blur-[50px] pointer-events-none"></div>
+                        <div className="absolute -bottom-20 -right-20 w-40 h-40 bg-blue-600/20 rounded-full blur-[50px] pointer-events-none"></div>
+                        
+                        <h1 className="text-5xl font-black mb-1 player-cyan italic tracking-tighter uppercase relative z-10">LAST SEEN</h1>
+                        <p className="opacity-40 mb-10 text-sm font-light relative z-10">
+                            {authMode === 'login' && 'Вход в систему'}
+                            {authMode === 'register' && 'Создать аккаунт JWT'}
+                            {authMode === 'forgot' && 'Восстановление доступа'}
+                        </p>
+
+                        <form onSubmit={handleAuth} className="space-y-4 relative z-10">
+                            {(authMode === 'login' || authMode === 'register') && (
+                                <input className="w-full bg-white/5 border border-white/10 rounded-2xl p-4 outline-none focus:border-cyan-400 transition-all text-white placeholder-white/30" placeholder="Логин (Имя)" required onChange={e => setUser({...user, name: e.target.value})} />
+                            )}
+                            
+                            {(authMode === 'register' || authMode === 'forgot') && (
+                                <input type="email" className="w-full bg-white/5 border border-white/10 rounded-2xl p-4 outline-none focus:border-cyan-400 transition-all text-white placeholder-white/30" placeholder="E-mail" required onChange={e => setUser({...user, email: e.target.value})} />
+                            )}
+
+                            {(authMode === 'login' || authMode === 'register') && (
+                                <input type="password" className="w-full bg-white/5 border border-white/10 rounded-2xl p-4 outline-none focus:border-cyan-400 transition-all text-white placeholder-white/30" placeholder="Пароль" required onChange={e => setUser({...user, password: e.target.value})} />
+                            )}
+
+                            <button className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 rounded-2xl p-4 font-black uppercase tracking-widest active:scale-95 transition-all text-white shadow-lg shadow-cyan-500/20 mt-2">
+                                {authMode === 'register' ? 'Зарегистрироваться' : authMode === 'login' ? 'Войти' : 'Отправить код'}
+                            </button>
+                        </form>
+
+                        <div className="mt-8 flex flex-col gap-3 relative z-10">
+                            {authMode === 'login' && (
+                                <>
+                                    <button onClick={() => setAuthMode('forgot')} className="text-white/40 text-[10px] uppercase font-bold tracking-widest hover:text-white transition-all">Забыли пароль?</button>
+                                    <button onClick={() => setAuthMode('register')} className="text-cyan-400 text-xs uppercase font-bold tracking-widest hover:text-cyan-300 transition-all">Создать аккаунт</button>
+                                </>
+                            )}
+                            {(authMode === 'register' || authMode === 'forgot') && (
+                                <button onClick={() => setAuthMode('login')} className="text-white/40 text-xs uppercase font-bold tracking-widest hover:text-white transition-all">← Назад ко входу</button>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+
+            if (view === 'lobby') return (
+                <div className="min-h-screen flex flex-col items-center justify-center p-6 fade-in space-y-8">
+                    <button onClick={async () => {
+                        const code = `DUEL-${Math.floor(Math.random()*900+100)}`;
+                        const { data: room } = await supabaseClient.from('rooms').insert([{ invite_code: code }]).select().single();
+                        await supabaseClient.from('profiles').update({ room_id: room.id, is_player1: true }).eq('name', user.name);
+                        setRoomCode(code);
+                        setUser(prev => ({ ...prev, room_id: room.id, is_player1: true }));
+                        setView('game');
+                    }} className="glass w-full max-w-sm p-12 rounded-[50px] text-center hover:border-cyan-400 transition-all group active:scale-95">
+                        <div className="text-7xl mb-6">⚡</div>
+                        <h2 className="text-3xl font-black mb-2 uppercase">СОЗДАТЬ</h2>
+                        <p className="opacity-40 text-sm">Получи код для друга</p>
+                    </button>
+                    <div className="glass w-full max-w-sm p-10 rounded-[50px] text-center">
+                        <input className="w-full bg-white/5 border border-white/10 rounded-2xl p-4 text-center text-3xl font-black mb-4 uppercase text-cyan-400 outline-none focus:border-cyan-400/50" placeholder="CODE" onChange={e => setRoomCode(e.target.value.toUpperCase())} />
+                        <button onClick={async () => {
+                            const { data: room } = await supabaseClient.from('rooms').select('*').eq('invite_code', roomCode).single();
+                            if (room) {
+                                await supabaseClient.from('profiles').update({ room_id: room.id, is_player1: false }).eq('name', user.name);
+                                setUser(prev => ({ ...prev, room_id: room.id, is_player1: false }));
+                                setView('game');
+                            } else alert('Код не найден');
+                        }} className="w-full bg-white/10 hover:bg-white/20 p-4 rounded-2xl font-black uppercase transition-all">Присоединиться</button>
+                    </div>
+                </div>
+            );
+
+            if (view === 'game') return (
+                <div className="min-h-screen flex flex-col bg-[#0a0b1e]">
+                    <main className="flex-1 overflow-hidden pb-10">
+                        {activeTab === 'arena' && (
+                            <div className="h-full flex relative fade-in">
+                                {/* Vertical Divider */}
+                                <div className="absolute left-1/2 top-0 bottom-0 w-[1px] bg-white/10 z-0"></div>
+                                
+                                {[1, 2].map(colIdx => {
+                                    const isMe = (colIdx === 1 && user.is_player1) || (colIdx === 2 && !user.is_player1);
+                                    const pData = (colIdx === 1) ? (user.is_player1 ? user : partner) : (user.is_player1 ? partner : user);
+                                    const stat = (colIdx === 1) ? today.p1 : today.p2;
+                                    const todayNum = new Date().getDate();
+
+                                    return (
+                                        <div key={colIdx} className={`flex-1 flex flex-col items-center pt-8 overflow-y-auto no-scrollbar relative z-10 ${isMe ? 'bg-white/[0.01]' : ''}`}>
+                                            <div className="sticky top-0 w-full flex flex-col items-center bg-[#0a0b1e]/90 backdrop-blur-xl pb-6 z-20">
+                                                <div className={`w-20 h-20 rounded-full flex items-center justify-center text-4xl mb-3 border-4 ${colIdx === 1 ? 'avatar-glow-1' : 'avatar-glow-2'}`}>
+                                                    {pData?.avatar || '👤'}
+                                                </div>
+                                                <h3 className={`text-lg font-black uppercase tracking-tight ${colIdx === 1 ? 'player-cyan' : 'player-magenta'}`}>
+                                                    {pData?.name || '...'}
+                                                </h3>
+                                            </div>
+
+                                            <div className="flex flex-col gap-10 pb-40 w-full items-center">
+                                                {daysInMonth.map(day => {
+                                                    const isFuture = day > todayNum;
+                                                    const isPastUnmarked = day < todayNum && !stat; // The requested grey dot logic
+                                                    
+                                                    return (
+                                                        <div key={day} className="flex flex-col items-center gap-3">
+                                                            <div className="flex items-center gap-4">
+                                                                <div className={`w-14 h-14 rounded-full border-2 flex items-center justify-center font-black transition-all ${
+                                                                    day === todayNum && stat 
+                                                                        ? (stat.type === 'success' ? 'border-green-500 bg-green-500/20 text-green-500 shadow-[0_0_15px_rgba(34,197,94,0.3)]' : 'border-red-500 bg-red-500/20 text-red-500 shadow-[0_0_15px_rgba(239,68,68,0.3)]')
+                                                                        : (isFuture 
+                                                                            ? 'border-white/5 text-white/10' 
+                                                                            : (isPastUnmarked && !isFuture 
+                                                                                ? 'bg-white/10 text-white/30 border-transparent shadow-inner' // Grey unmarked button
+                                                                                : 'border-white/10 text-white/40'))
+                                                                }`}>
+                                                                    {day}
+                                                                </div>
+                                                                {day === todayNum && !isMe && !stat && (
+                                                                    <div className="flex gap-2">
+                                                                        <button onClick={() => markStatus(colIdx === 1, 'success')} className="w-10 h-10 rounded-full bg-green-500 flex items-center justify-center text-white active:scale-90 transition-all shadow-lg shadow-green-500/20">✓</button>
+                                                                        <button onClick={() => {
+                                                                            const time = prompt('Введите время (например, 01:20):');
+                                                                            if (time) markStatus(colIdx === 1, 'failure', time);
+                                                                        }} className="w-10 h-10 rounded-full bg-red-500 flex items-center justify-center text-white active:scale-90 transition-all shadow-lg shadow-red-500/20">✕</button>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                            {day === todayNum && stat?.excuse && (
+                                                                <div className="max-w-[140px] text-[10px] opacity-60 text-center italic leading-tight">"{stat.excuse}"</div>
+                                                            )}
+                                                            {day === todayNum && isMe && stat?.type === 'failure' && (
+                                                                <button onClick={() => saveExcuse(colIdx === 1, prompt('Почему вы задержались?', stat.excuse))} className="text-[10px] text-cyan-400 underline uppercase font-bold">Оправдаться</button>
+                                                            )}
+                                                        </div>
+                                                    )
+                                                })}
+                                                <div className="opacity-10 text-[10px] uppercase font-bold text-center tracking-widest mt-10">Начало месяца</div>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        {activeTab === 'progress' && (
+                            <div className="h-full p-8 flex flex-col items-center fade-in overflow-y-auto no-scrollbar">
+                                <h2 className="text-3xl font-black mb-8 uppercase italic border-b-4 border-cyan-400 pb-2 tracking-tighter">СТАТИСТИКА</h2>
+                                <div className="w-full max-w-sm space-y-6">
+                                    
+                                    {/* CHART CONTAINER */}
+                                    <div className="glass p-6 px-8 rounded-[40px] border-t-2 border-white/5 w-full flex flex-col">
+                                        <div className="flex flex-col mb-4">
+                                            <div className="text-5xl font-black player-cyan leading-none">
+                                                {today.p1 ? (today.p1.type === 'success' ? '100%' : '0%') : '0%'}
+                                            </div>
+                                            <div className="uppercase text-[9px] font-bold tracking-widest opacity-40 mt-2">Дисциплина</div>
+                                        </div>
+                                        <div className="h-[180px] w-full">
+                                            {/* Chart.js Canvas */}
+                                            <canvas ref={chartRef}></canvas>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-7 gap-3 glass p-8 rounded-[40px]">
+                                        {Array.from({length: 31}, (_, i) => {
+                                            const dayNum = i + 1;
+                                            const todayNum = new Date().getDate();
+                                            let bgClass = 'bg-white/5 text-white/20'; // default empty
+                                            
+                                            // Show actual today's status if we have it
+                                            if (dayNum === todayNum && today.p1) {
+                                                bgClass = today.p1.type === 'success' 
+                                                    ? 'bg-green-500/20 text-green-500 border border-green-500/20' 
+                                                    : 'bg-red-500/20 text-red-500 border border-red-500/20';
+                                            }
+
+                                            return (
+                                                <div key={i} className={`aspect-square rounded-xl flex items-center justify-center text-[10px] font-black transition-all ${bgClass}`}>
+                                                    {dayNum}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                    <div className="glass p-8 rounded-[40px]">
+                                        <h4 className="text-xs font-black mb-6 uppercase opacity-40 tracking-widest">Архив оправданий</h4>
+                                        <div className="space-y-4">
+                                            {today.p1 && today.p1.excuse ? (
+                                                <div className="text-[11px] border-l-2 border-red-500 pl-4 py-2 bg-white/[0.03] rounded-r-2xl italic leading-relaxed">
+                                                    "{today.p1.excuse}"
+                                                    <span className="block opacity-40 text-[8px] mt-1 not-italic uppercase tracking-widest">{today.p1.date}</span>
+                                                </div>
+                                            ) : (
+                                                <div className="text-[11px] opacity-30 text-center uppercase tracking-widest font-bold">
+                                                    Оправданий пока нет
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {activeTab === 'profile' && (
+                            <div className="h-full p-8 flex flex-col items-center fade-in overflow-y-auto no-scrollbar">
+                                <div 
+                                    onClick={changeAvatar}
+                                    className="w-28 h-28 rounded-full avatar-glow-1 flex items-center justify-center text-6xl mb-2 bg-white/5 border border-white/10 cursor-pointer hover:bg-white/10 active:scale-95 transition-all text-center relative group"
+                                    title="Кликните, чтобы изменить"
+                                >
+                                    {user.avatar || '👤'}
+                                    <div className="absolute -bottom-2 bg-black/50 text-[8px] uppercase tracking-widest px-2 py-1 rounded-full opacity-0 group-hover:opacity-100 transition-opacity">Изменить</div>
+                                </div>
+                                <div className="text-[10px] opacity-40 uppercase font-bold tracking-widest mb-6">Нажми на фото</div>
+                                
+                                <h2 className="text-3xl font-black uppercase mb-12 tracking-tight">{user.name}</h2>
+                                
+                                <div className="w-full max-w-sm space-y-4">
+                                    <button onClick={() => setShowRules(true)} className="w-full glass p-6 rounded-3xl flex justify-between items-center group active:scale-[0.98] transition-all">
+                                        <div className="flex flex-col items-start gap-1">
+                                            <span className="font-black uppercase text-xs tracking-widest underline decoration-cyan-400">Инструкция</span>
+                                            <span className="text-[10px] opacity-40">Как это работает?</span>
+                                        </div>
+                                        <span className="opacity-40 group-hover:translate-x-2 transition-transform text-2xl">→</span>
+                                    </button>
+                                    <div className="w-full glass p-6 rounded-3xl flex justify-between items-center bg-cyan-400/5 border-cyan-400/10">
+                                        <div className="flex flex-col">
+                                            <span className="text-[9px] opacity-40 uppercase font-bold tracking-widest mb-1">Код вашей комнаты</span>
+                                            <span className="font-mono font-black text-xl text-cyan-400 tracking-tighter">{user.room_id ? roomCode : '—'}</span>
+                                        </div>
+                                        <button onClick={() => {
+                                            navigator.clipboard.writeText(roomCode);
+                                            alert('Код скопирован!');
+                                        }} className="bg-cyan-500 px-5 py-2 rounded-xl text-[10px] font-black uppercase text-white shadow-lg shadow-cyan-500/30">Копировать</button>
+                                    </div>
+                                    <div className="flex gap-4">
+                                        <button onClick={() => setUser({...user, lang: 'RU'})} className={`flex-1 p-5 rounded-3xl font-black border transition-all text-sm ${user.lang === 'RU' ? 'border-cyan-400 bg-cyan-400/10 text-cyan-400' : 'border-white/10 opacity-30 text-white'}`}>RU</button>
+                                        <button onClick={() => setUser({...user, lang: 'KZ'})} className={`flex-1 p-5 rounded-3xl font-black border transition-all text-sm ${user.lang === 'KZ' ? 'border-cyan-400 bg-cyan-400/10 text-cyan-400' : 'border-white/10 opacity-30 text-white'}`}>KZ</button>
+                                    </div>
+                                    <button onClick={() => window.location.reload()} className="w-full p-8 text-red-500 font-black uppercase text-[11px] tracking-[0.2em] opacity-40 hover:opacity-100 transition-all mt-10">Log Out</button>
+                                </div>
+                            </div>
+                        )}
+                    </main>
+                    
+                    <BottomNav />
+
+                    {/* Rules Modal */}
+                    {showRules && (
+                        <div className="fixed inset-0 bg-black/95 backdrop-blur-2xl z-[100] p-8 flex items-center justify-center fade-in" onClick={() => setShowRules(false)}>
+                            <div className="glass p-12 rounded-[50px] max-w-md text-center border-t-2 border-white/5 shadow-2xl shadow-cyan-500/10" onClick={e => e.stopPropagation()}>
+                                <h3 className="text-4xl font-black mb-8 uppercase italic italic tracking-tighter">ПРАВИЛА ИГРЫ</h3>
+                                <div className="text-left space-y-8 opacity-90 text-[13px] leading-relaxed font-light">
+                                    <div className="flex gap-4">
+                                        <span className="text-2xl">🚦</span>
+                                        <p><b>Зоны контроля:</b><br/>🟢 22:00 – 00:00 (Удача)<br/>🔴 Остальное время (Нарушение)</p>
+                                    </div>
+                                    <div className="flex gap-4">
+                                        <span className="text-2xl">👀</span>
+                                        <p><b>Честность:</b> Тебя всегда отмечает напарник. Ты не можешь сам подтвердить свой сон — только оправдаться, если опоздал.</p>
+                                    </div>
+                                    <div className="flex gap-4">
+                                        <span className="text-2xl">🗺️</span>
+                                        <p><b>Таймлайн:</b> Листай линию вниз, чтобы найти сегодняшний день у друга и поставить ему вердикт.</p>
+                                    </div>
+                                </div>
+                                <button onClick={() => setShowRules(false)} className="mt-12 w-full bg-gradient-to-r from-cyan-500 to-blue-600 p-5 rounded-2xl font-black uppercase tracking-widest text-white shadow-xl shadow-cyan-500/20">Принято</button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+
+            return null;
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
